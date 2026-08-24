@@ -26,6 +26,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 from ant_tester.discovery import discover_codebase
+from ant_tester.exporter import export_suite_to_markdown
 from ant_tester.models import SuiteResult, TestStatus
 from ant_tester.runner import run_suite
 
@@ -142,6 +143,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         console.print(f"[bold red]Execution Error:[/bold red] {exc}")
         return 2
 
+    if args.export_md:
+        md = export_suite_to_markdown(results)
+        if args.output:
+            Path(args.output).resolve().write_text(md, encoding="utf-8")
+            console.print(f"[bold green]Exported LLM Markdown report to:[/bold green] {args.output}")
+        else:
+            print(md)
+        return 0
+
     if args.json:
         console.print_json(results.model_dump_json(indent=2))
     else:
@@ -152,40 +162,65 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    """Exports test suite results and function code to LLM Markdown format."""
+    try:
+        results = run_suite(
+            project_root=args.project,
+            tests_path_or_content=args.tests,
+            filter_file=args.filter_file,
+            filter_function=args.filter_function,
+            include_untested=True,
+        )
+    except Exception as exc:
+        console.print(f"[bold red]Export Error:[/bold red] {exc}")
+        return 2
+
+    md = export_suite_to_markdown(
+        suite_result=results,
+        scope=args.scope,
+        file_filter=args.filter_file,
+        function_filter=args.filter_function,
+    )
+
+    if args.output:
+        out_path = Path(args.output).resolve()
+        out_path.write_text(md, encoding="utf-8")
+        console.print(f"[bold green]Exported LLM Markdown report to:[/bold green] {out_path}")
+    else:
+        print(md)
+    return 0
+
+
 def cmd_inspect(args: argparse.Namespace) -> int:
     """Inspects codebase functions via AST scanner."""
     root = Path(args.project).resolve()
     console.print(f"\n[bold cyan]Scanning codebase for functions:[/bold cyan] {root}\n")
     registry = discover_codebase(root)
 
-    tree = Tree("[bold white]Discovered Files[/bold white]")
     total_funcs = 0
+    tree = Tree(f"[bold white]{root.name}[/bold white]")
 
-    for file_p, disc_f in registry.files.items():
-        branch = tree.add(f"[bold]{file_p}[/bold]")
-        if disc_f.error:
-            branch.add(f"[red]Error: {disc_f.error}[/red]")
-        for fn_name, fn_meta in disc_f.functions.items():
+    for file_p, f_meta in registry.files.items():
+        file_branch = tree.add(f"[bold white]{file_p}[/bold white] ({len(f_meta.functions)} functions)")
+        for fn_name, fn_meta in f_meta.functions.items():
             total_funcs += 1
-            fn_text = Text.assemble(
-                (f"{fn_name}", "cyan"),
-                (f" (lines {fn_meta.line_start}-{fn_meta.line_end})", "dim"),
-            )
-            branch.add(fn_text)
+            doc_snippet = f" - [italic dim]{fn_meta.docstring}[/italic dim]" if fn_meta.docstring else ""
+            file_branch.add(f"[cyan]{fn_name}[/cyan][dim]{fn_meta.signature}[/dim]{doc_snippet}")
 
     console.print(tree)
-    console.print(f"\n[green]Found {len(registry.files)} files and {total_funcs} functions.[/green]\n")
+    console.print(f"\n[bold green]Total functions discovered:[/bold green] {total_funcs}\n")
     return 0
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
-    """Launches the API server and UI dashboard."""
+    """Launches the API server and serves the React dashboard."""
     import uvicorn
     from ant_tester.api import create_app
 
     app = create_app(
-        default_project=args.project,
-        default_tests=args.tests,
+        default_project=str(Path(args.project).resolve()) if args.project else None,
+        default_tests=str(Path(args.tests).resolve()) if args.tests else None,
     )
 
     console.print(Panel(
@@ -217,7 +252,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     run_parser.add_argument("--filter-test", help="Only run a specific test ID")
     run_parser.add_argument("--verbose", "-v", action="store_true", help="Print verbose descriptions for all tests")
     run_parser.add_argument("--json", action="store_true", help="Output results in raw JSON format")
+    run_parser.add_argument("--export-md", action="store_true", help="Output results in LLM-readable Markdown")
+    run_parser.add_argument("--output", "-o", help="File to write exported output to")
     run_parser.add_argument("--no-untested", action="store_true", help="Do not include untested functions in results")
+
+    # Command: export
+    export_parser = subparsers.add_parser("export", help="Export test results & code to LLM Markdown")
+    export_parser.add_argument("--project", "-p", required=True, help="Path to Python codebase directory")
+    export_parser.add_argument("--tests", "-t", default=None, help="Path to test JSON file")
+    export_parser.add_argument("--output", "-o", default=None, help="Output markdown file path (defaults to stdout)")
+    export_parser.add_argument("--scope", default="all", choices=["all", "file", "function", "failed_only"])
+    export_parser.add_argument("--filter-file", help="Only export for matching file path")
+    export_parser.add_argument("--filter-function", help="Only export for matching function name")
 
     # Command: inspect
     inspect_parser = subparsers.add_parser("inspect", help="Scan codebase functions via AST")
@@ -238,6 +284,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if parsed_args.command == "run":
         return cmd_run(parsed_args)
+    elif parsed_args.command == "export":
+        return cmd_export(parsed_args)
     elif parsed_args.command == "inspect":
         return cmd_inspect(parsed_args)
     elif parsed_args.command in ("ui", "serve"):

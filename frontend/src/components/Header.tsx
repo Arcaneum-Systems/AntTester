@@ -1,11 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { SuiteResult } from '../types';
+import { downloadMarkdownExport, fetchMarkdownExportText } from '../api/client';
 import {
   Play,
   RotateCw,
   FolderGit2,
   FileJson,
   Clock,
+  Download,
+  Check,
+  ChevronDown,
+  Sparkles,
+  FileText,
+  Copy,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -13,6 +20,8 @@ interface HeaderProps {
   projectPath: string;
   testsPath: string;
   hasCustomJsonAttached: boolean;
+  selectedFile?: string | null;
+  selectedFunction?: string | null;
   onUpdateProjectPath: (project: string) => void;
   onOpenUploadModal: () => void;
   onRunAllTests: () => void;
@@ -23,6 +32,8 @@ export const Header: React.FC<HeaderProps> = ({
   suiteResult,
   projectPath,
   hasCustomJsonAttached,
+  selectedFile,
+  selectedFunction,
   onUpdateProjectPath,
   onOpenUploadModal,
   onRunAllTests,
@@ -30,11 +41,59 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [showConfig, setShowConfig] = useState(false);
   const [tempProject, setTempProject] = useState(projectPath);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  // Close export menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateProjectPath(tempProject);
     setShowConfig(false);
+  };
+
+  const handleDownload = async (scope: 'all' | 'file' | 'function' = 'all') => {
+    setIsExporting(true);
+    setShowExportMenu(false);
+    try {
+      await downloadMarkdownExport(
+        scope,
+        scope === 'file' || scope === 'function' ? selectedFile || undefined : undefined,
+        scope === 'function' ? selectedFunction || undefined : undefined,
+        suiteResult?.project_name
+      );
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    setIsExporting(true);
+    setShowExportMenu(false);
+    try {
+      const text = await fetchMarkdownExportText('all');
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const totalFiles = suiteResult ? Object.keys(suiteResult.files).length : 0;
@@ -108,6 +167,78 @@ export const Header: React.FC<HeaderProps> = ({
               {totalTests > 0 ? `${totalTests} Tests Attached` : 'Attach Test JSON'}
             </span>
           </button>
+
+          {/* Export for LLM Dropdown */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              onClick={() => setShowExportMenu(!showExportMenu)}
+              disabled={isExporting}
+              title="Export test suite as Markdown for LLM ingestion"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-mono font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Export for LLM</span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
+
+            {showExportMenu && (
+              <div className="absolute right-0 mt-1.5 w-60 bg-[#0d1424] border border-slate-700/80 rounded-xl shadow-2xl z-50 p-1.5 space-y-1 animate-in fade-in-50 text-xs font-mono">
+                <div className="px-2.5 py-1 text-[10px] uppercase font-semibold text-slate-400 border-b border-slate-800">
+                  Export Markdown Document (.md)
+                </div>
+
+                <button
+                  onClick={() => handleDownload('all')}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-slate-200 hover:bg-cyan-500/20 hover:text-cyan-200 transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <Download className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Export All (Entire Suite)</span>
+                  </div>
+                </button>
+
+                {selectedFile && (
+                  <button
+                    onClick={() => handleDownload('file')}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-slate-200 hover:bg-cyan-500/20 hover:text-cyan-200 transition-colors truncate"
+                  >
+                    <div className="flex items-center gap-2 truncate">
+                      <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span className="truncate">Export File: {selectedFile}</span>
+                    </div>
+                  </button>
+                )}
+
+                {selectedFunction && (
+                  <button
+                    onClick={() => handleDownload('function')}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-slate-200 hover:bg-cyan-500/20 hover:text-cyan-200 transition-colors truncate"
+                  >
+                    <div className="flex items-center gap-2 truncate">
+                      <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span className="truncate">Export Function: {selectedFunction}()</span>
+                    </div>
+                  </button>
+                )}
+
+                <div className="border-t border-slate-800 my-1" />
+
+                <button
+                  onClick={handleCopyMarkdown}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    {copied ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                    <span>{copied ? 'Copied to Clipboard!' : 'Copy Markdown to Clipboard'}</span>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Primary Run Button */}
           <button

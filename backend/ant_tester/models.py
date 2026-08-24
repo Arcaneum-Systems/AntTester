@@ -58,6 +58,7 @@ class FunctionResult(BaseModel):
     docstring: Optional[str] = None
     line_start: Optional[int] = None
     line_end: Optional[int] = None
+    source_code: Optional[str] = None
     status: TestStatus = TestStatus.UNTESTED
     tests: List[TestCaseResult] = Field(default_factory=list)
     unresolved_reason: Optional[str] = None

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Dict, Optional
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ant_tester.discovery import discover_codebase
+from ant_tester.exporter import export_suite_to_markdown
 from ant_tester.loader import load_test_suite_from_file, load_test_suite_from_json
 from ant_tester.models import DiscoveryRegistry, SuiteResult
 from ant_tester.runner import run_discovery_only, run_suite
@@ -176,7 +177,6 @@ def create_app(
         elif state.default_tests:
             tests_source = state.default_tests
         else:
-            # Fallback to discovery only if no tests have been provided yet
             return run_discovery_only(resolved_root)
 
         try:
@@ -201,6 +201,37 @@ def create_app(
             else:
                 raise HTTPException(status_code=404, detail="No project or test results loaded yet.")
         return state.latest_results
+
+    @app.get("/api/export/markdown")
+    async def export_markdown(
+        scope: str = Query("all", description="Scope: all, file, function, failed_only"),
+        file: Optional[str] = Query(None, description="Optional file filter"),
+        function: Optional[str] = Query(None, description="Optional function filter"),
+    ):
+        """Generates and downloads a self-contained Markdown report for LLM ingestion."""
+        if state.latest_results is None:
+            if state.default_project:
+                state.latest_results = run_discovery_only(state.default_project)
+            else:
+                raise HTTPException(status_code=404, detail="No test results available to export.")
+
+        md_content = export_suite_to_markdown(
+            suite_result=state.latest_results,
+            scope=scope,
+            file_filter=file,
+            function_filter=function,
+        )
+
+        project_slug = state.latest_results.project_name.lower().replace(" ", "-")
+        filename = f"{project_slug}-ant-tester-export.md"
+
+        return Response(
+            content=md_content,
+            media_type="text/markdown",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
 
     @app.get("/api/function/source")
     async def get_function_source(

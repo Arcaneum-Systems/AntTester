@@ -204,6 +204,8 @@ export const App: React.FC = () => {
         projectPath={projectPath}
         testsPath={testsPath}
         hasCustomJsonAttached={!!currentTestsJson}
+        selectedFile={selectedFile}
+        selectedFunction={selectedFunction}
         onUpdateProjectPath={(p) => {
           setProjectPath(p);
           initCodebaseDiscovery(p);

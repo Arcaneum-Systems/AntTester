@@ -101,3 +101,42 @@ export async function fetchFunctionSource(
   }
   return res.json();
 }
+
+export async function downloadMarkdownExport(
+  scope: 'all' | 'file' | 'function' | 'failed_only' = 'all',
+  file?: string,
+  functionName?: string,
+  projectName?: string
+): Promise<void> {
+  const params = new URLSearchParams({ scope });
+  if (file) params.append('file', file);
+  if (functionName) params.append('function', functionName);
+
+  const res = await fetch(`${API_BASE}/export/markdown?${params.toString()}`);
+  if (!res.ok) throw new Error('Failed to generate Markdown export');
+
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const filename = `${(projectName || 'ant-tester').toLowerCase().replace(/\s+/g, '-')}-ant-tester-export.md`;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+}
+
+export async function fetchMarkdownExportText(
+  scope: 'all' | 'file' | 'function' | 'failed_only' = 'all',
+  file?: string,
+  functionName?: string
+): Promise<string> {
+  const params = new URLSearchParams({ scope });
+  if (file) params.append('file', file);
+  if (functionName) params.append('function', functionName);
+
+  const res = await fetch(`${API_BASE}/export/markdown?${params.toString()}`);
+  if (!res.ok) throw new Error('Failed to fetch Markdown export');
+  return res.text();
+}
