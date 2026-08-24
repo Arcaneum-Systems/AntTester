@@ -1,0 +1,2 @@
+[console_scripts]
+ant-tester = ant_tester.cli:main

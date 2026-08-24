@@ -1,0 +1,194 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "name": "sample_project",
+    "root": "./examples/sample_project"
+  },
+  "files": {
+    "calculator.py": {
+      "functions": {
+        "add": {
+          "tests": [
+            {
+              "id": "add_integers",
+              "description": "Adds two positive integers together.",
+              "input": { "args": [2, 3], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 5 }
+            },
+            {
+              "id": "add_floats_tolerance",
+              "description": "Adds floating point numbers with tolerance check (0.1 + 0.2 = 0.3).",
+              "input": { "args": [0.1, 0.2], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 0.3 },
+              "float_tolerance": 0.0001
+            },
+            {
+              "id": "add_negative",
+              "description": "Adds positive and negative numbers to verify sign handling.",
+              "input": { "args": [10, -4], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 6 }
+            }
+          ]
+        },
+        "divide": {
+          "tests": [
+            {
+              "id": "divide_normal",
+              "description": "Standard division returning a float.",
+              "input": { "args": [10, 2], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 5.0 }
+            },
+            {
+              "id": "divide_by_zero",
+              "description": "Divides by zero to verify ZeroDivisionError is raised.",
+              "input": { "args": [10, 0], "kwargs": {} },
+              "golden_output": {
+                "type": "exception",
+                "exception_type": "ZeroDivisionError",
+                "exception_message_contains": "Cannot divide by zero"
+              }
+            }
+          ]
+        },
+        "square_root": {
+          "tests": [
+            {
+              "id": "sqrt_positive",
+              "description": "Calculates square root of 16.",
+              "input": { "args": [16], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 4.0 }
+            },
+            {
+              "id": "sqrt_negative_error",
+              "description": "Raises ValueError when given a negative number.",
+              "input": { "args": [-9], "kwargs": {} },
+              "golden_output": {
+                "type": "exception",
+                "exception_type": "ValueError",
+                "exception_message_contains": "negative number"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "string_utils.py": {
+      "functions": {
+        "reverse_string": {
+          "tests": [
+            {
+              "id": "reverse_standard",
+              "description": "Reverses a standard word.",
+              "input": { "args": ["hello"], "kwargs": {} },
+              "golden_output": { "type": "value", "value": "olleh" }
+            },
+            {
+              "id": "reverse_empty",
+              "description": "Reversing an empty string produces an empty string.",
+              "input": { "args": [""], "kwargs": {} },
+              "golden_output": { "type": "value", "value": "" }
+            }
+          ]
+        },
+        "truncate": {
+          "tests": [
+            {
+              "id": "truncate_short",
+              "description": "Text shorter than max_len is returned unchanged.",
+              "input": { "args": ["ant"], "kwargs": { "max_len": 10 } },
+              "golden_output": { "type": "value", "value": "ant" }
+            },
+            {
+              "id": "truncate_long",
+              "description": "Long text is truncated and suffix is appended.",
+              "input": { "args": ["ant tester runner", 10], "kwargs": { "suffix": "..." } },
+              "golden_output": { "type": "value", "value": "ant tester..." }
+            }
+          ]
+        },
+        "count_vowels": {
+          "tests": [
+            {
+              "id": "count_vowels_mixed_case",
+              "description": "Counts all vowels in a mixed case phrase.",
+              "input": { "args": ["Ant Tester Platform"], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 5 }
+            },
+            {
+              "id": "count_vowels_none",
+              "description": "Returns 0 when there are no vowels.",
+              "input": { "args": ["rhythm"], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 0 }
+            }
+          ]
+        },
+        "is_palindrome": {
+          "tests": [
+            {
+              "id": "palindrome_sentence",
+              "description": "Verifies that a phrase with spaces and punctuation is recognized as a palindrome.",
+              "input": { "args": ["A man, a plan, a canal, Panama!"], "kwargs": {} },
+              "golden_output": { "type": "value", "value": true }
+            },
+            {
+              "id": "palindrome_failing_demo",
+              "description": "Intentional failing test: expects 'ant' to be a palindrome to demonstrate FAIL status and diff UI.",
+              "input": { "args": ["ant"], "kwargs": {} },
+              "golden_output": { "type": "value", "value": true }
+            }
+          ]
+        }
+      }
+    },
+    "stats.py": {
+      "functions": {
+        "mean": {
+          "tests": [
+            {
+              "id": "mean_integers",
+              "description": "Calculates arithmetic mean of [2, 4, 6, 8].",
+              "input": { "args": [[2, 4, 6, 8]], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 5.0 }
+            },
+            {
+              "id": "mean_empty_error",
+              "description": "Raises ValueError when passing an empty list.",
+              "input": { "args": [[]], "kwargs": {} },
+              "golden_output": {
+                "type": "exception",
+                "exception_type": "ValueError",
+                "exception_message_contains": "empty list"
+              }
+            }
+          ]
+        },
+        "median": {
+          "tests": [
+            {
+              "id": "median_odd",
+              "description": "Median of odd-length list [1, 3, 2] -> 2.0.",
+              "input": { "args": [[1, 3, 2]], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 2.0 }
+            },
+            {
+              "id": "median_even",
+              "description": "Median of even-length list [1, 2, 3, 4] -> 2.5.",
+              "input": { "args": [[1, 2, 3, 4]], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 2.5 }
+            }
+          ]
+        },
+        "non_existent_function": {
+          "tests": [
+            {
+              "id": "unresolved_demo",
+              "description": "Tests an unresolvable function to verify UNRESOLVED status handling.",
+              "input": { "args": [1, 2], "kwargs": {} },
+              "golden_output": { "type": "value", "value": 3 }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
