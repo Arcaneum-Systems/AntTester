@@ -59,20 +59,15 @@ class ServerState:
         self.latest_results: Optional[SuiteResult] = None
 
 
-def create_app(
-    default_project: Optional[str] = None,
-    default_tests: Optional[str] = None,
-) -> FastAPI:
+def create_app(default_project: Optional[str] = None, default_tests: Optional[str] = None) -> FastAPI:
     """App factory for creating and configuring the FastAPI app."""
     app = FastAPI(
         title="Ant Tester API",
         description="Function-level test execution and visualization REST API",
         version="0.1.0",
     )
-
     state = ServerState(default_project=default_project, default_tests=default_tests)
 
-    # Enable CORS for frontend development
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -93,12 +88,19 @@ def create_app(
 
     @app.post("/api/project/load")
     async def load_project(req: ProjectLoadRequest) -> SuiteResult:
-        """Discovers the codebase AST and returns a baseline discovery result."""
+        """Discover a new project and invalidate test state from the previous project."""
         root = Path(req.root_path).resolve()
-        if not root.exists():
-            raise HTTPException(status_code=404, detail=f"Project root does not exist: {root}")
+        if not root.exists() or not root.is_dir():
+            raise HTTPException(status_code=404, detail=f"Project root does not exist or is not a directory: {root}")
+
         state.default_project = str(root)
+        # A project switch is a hard context boundary. Never allow an uploaded suite from
+        # project A to silently execute against project B.
+        state.default_tests = None
+        state.raw_tests_json = None
+        state.latest_suite_schema = None
         baseline = run_discovery_only(root)
+        state.latest_registry = discover_codebase(root)
         state.latest_results = baseline
         return baseline
 
@@ -116,9 +118,7 @@ def create_app(
                 "filename": file.filename,
                 "schema_version": suite.schema_version,
                 "total_files": len(suite.files),
-                "total_tests": sum(
-                    len(fn.tests) for f in suite.files.values() for fn in f.functions.values()
-                ),
+                "total_tests": sum(len(fn.tests) for f in suite.files.values() for fn in f.functions.values()),
             }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to parse uploaded test JSON: {exc}")
@@ -140,9 +140,7 @@ def create_app(
         elif state.raw_tests_json:
             suite = load_test_suite_from_json(state.raw_tests_json)
         else:
-            raise HTTPException(
-                status_code=400, detail="Must provide 'tests_path' or 'tests_json'."
-            )
+            raise HTTPException(status_code=400, detail="Must provide 'tests_path' or 'tests_json'.")
 
         state.latest_suite_schema = suite
         return {
@@ -150,10 +148,7 @@ def create_app(
             "project": suite.project.model_dump() if suite.project else None,
             "files": {
                 f_name: {
-                    "functions": {
-                        fn_name: {"tests_count": len(fn_schema.tests)}
-                        for fn_name, fn_schema in f_schema.functions.items()
-                    }
+                    "functions": {fn_name: {"tests_count": len(fn_schema.tests)} for fn_name, fn_schema in f_schema.functions.items()}
                 }
                 for f_name, f_schema in suite.files.items()
             },
@@ -163,11 +158,9 @@ def create_app(
     async def run_tests(req: RunRequest) -> SuiteResult:
         project_root = req.project_path or state.default_project or "."
         resolved_root = Path(project_root).resolve()
+        if not resolved_root.exists() or not resolved_root.is_dir():
+            raise HTTPException(status_code=404, detail=f"Project root not found or is not a directory: {resolved_root}")
 
-        if not resolved_root.exists():
-            raise HTTPException(status_code=404, detail=f"Project root not found: {resolved_root}")
-
-        # Determine tests source
         if req.tests_json:
             tests_source = req.tests_json
         elif req.tests_path:
@@ -221,17 +214,9 @@ def create_app(
             file_filter=file,
             function_filter=function,
         )
-
         project_slug = state.latest_results.project_name.lower().replace(" ", "-")
         filename = f"{project_slug}-ant-tester-export.md"
-
-        return Response(
-            content=md_content,
-            media_type="text/markdown",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-            },
-        )
+        return Response(content=md_content, media_type="text/markdown", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
     @app.get("/api/function/source")
     async def get_function_source(
@@ -239,28 +224,23 @@ def create_app(
         function: str = Query(..., description="Function or method name"),
         project_root: Optional[str] = Query(None, description="Optional override for project root"),
     ) -> FunctionSourceResponse:
-        root_str = project_root or state.default_project or "."
-        root = Path(root_str).resolve()
+        root = Path(project_root or state.default_project or ".").resolve()
         target_file = (root / file).resolve()
-
-        if not target_file.exists():
+        try:
+            target_file.relative_to(root)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="File path must remain inside the project root.")
+        if not target_file.exists() or not target_file.is_file():
             raise HTTPException(status_code=404, detail=f"File not found: {target_file}")
 
-        discovered_file = discover_codebase(root).files.get(file.replace("\\", "/"))
+        normalized_file = file.replace("\\", "/").lstrip("/")
+        discovered_file = discover_codebase(root).files.get(normalized_file)
         if not discovered_file or function not in discovered_file.functions:
-            try:
-                content = target_file.read_text(encoding="utf-8")
-                return FunctionSourceResponse(
-                    file=file,
-                    function=function,
-                    source_code=content,
-                )
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=f"Could not read source: {exc}")
+            raise HTTPException(status_code=404, detail=f"Function '{function}' was not discovered in '{normalized_file}'.")
 
         func_meta = discovered_file.functions[function]
         return FunctionSourceResponse(
-            file=file,
+            file=normalized_file,
             function=function,
             signature=func_meta.signature,
             docstring=func_meta.docstring,
@@ -269,11 +249,7 @@ def create_app(
             source_code=func_meta.source_code,
         )
 
-    # Static file serving for React frontend
-    static_dirs = [
-        Path(__file__).parent.parent.parent / "frontend" / "dist",
-        Path(__file__).parent / "static",
-    ]
+    static_dirs = [Path(__file__).parent.parent.parent / "frontend" / "dist", Path(__file__).parent / "static"]
     for static_dir in static_dirs:
         if static_dir.exists() and (static_dir / "index.html").exists():
             app.mount("/assets", StaticFiles(directory=str(static_dir / "assets")), name="assets")
