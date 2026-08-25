@@ -117,14 +117,13 @@ def run_suite(
     filter_test_id: Optional[str] = None,
     include_untested: bool = True,
 ) -> SuiteResult:
-    """Runs tests across the project and returns a complete SuiteResult."""
+    """Runs tests across the selected project and never merges stale test/navigation state."""
     if not tests_path_or_content:
         return run_discovery_only(project_root)
 
     suite_start_time = time.perf_counter()
     root = Path(project_root).resolve()
 
-    # 1. Load test suite
     if isinstance(tests_path_or_content, TestSuiteSchema):
         suite = tests_path_or_content
     elif isinstance(tests_path_or_content, (str, Path)) and Path(str(tests_path_or_content)).exists():
@@ -134,24 +133,17 @@ def run_suite(
     else:
         raise ValueError(f"Invalid tests input: {tests_path_or_content}")
 
-    # 2. Discover AST codebase
     registry = discover_codebase(root)
-
-    # 3. Resolve callables
     resolution = resolve_suite(suite, root, registry=registry)
 
-    # Prepare results container
     files_result: dict[str, FileResult] = {}
     summary = SuiteSummary()
+    norm_filter_file = filter_file.replace("\\", "/").lstrip("/") if filter_file else None
 
-    # Normalize filter file path
-    norm_filter_file = filter_file.replace("\\", "/") if filter_file else None
-
-    # 4. Iterate over test suite files
     for file_key, file_schema in suite.files.items():
-        norm_file_key = file_key.replace("\\", "/")
+        norm_file_key = file_key.replace("\\", "/").lstrip("/")
 
-        if norm_filter_file and norm_filter_file != norm_file_key and not norm_file_key.endswith(norm_filter_file):
+        if norm_filter_file and norm_filter_file != norm_file_key:
             continue
 
         file_res = FileResult(
@@ -168,16 +160,13 @@ def run_suite(
             if filter_function and filter_function != func_name:
                 continue
 
-            disc_meta = None
-            if norm_file_key in registry.files:
-                disc_meta = registry.files[norm_file_key].functions.get(func_name)
-
+            disc_meta = registry.files.get(norm_file_key, None)
+            disc_function = disc_meta.functions.get(func_name) if disc_meta else None
             unresolved_reason = resolution.get_unresolved_reason(norm_file_key, func_name)
             is_unresolved = unresolved_reason is not None
             callable_obj = resolution.get_callable(norm_file_key, func_name)
             resolved_meta = resolution.metadata.get((norm_file_key, func_name))
             is_async = resolved_meta.is_async if resolved_meta else False
-
             test_results: list[TestCaseResult] = []
 
             for test_case in func_schema.tests:
@@ -185,7 +174,6 @@ def run_suite(
                     continue
 
                 summary.total_tests += 1
-
                 if is_unresolved:
                     res = TestCaseResult(
                         id=test_case.id,
@@ -211,7 +199,6 @@ def run_suite(
                         golden=test_case.golden_output,
                         float_tolerance=test_case.float_tolerance,
                     )
-
                     res = TestCaseResult(
                         id=test_case.id,
                         description=test_case.description,
@@ -224,7 +211,6 @@ def run_suite(
                         error_message=actual_out.exception_message if status in (TestStatus.FAIL, TestStatus.ERROR) else None,
                         tags=test_case.tags or [],
                     )
-
                     if status == TestStatus.PASS:
                         summary.passed += 1
                     elif status == TestStatus.FAIL:
@@ -239,11 +225,11 @@ def run_suite(
             func_status = _calculate_function_status(test_results, is_unresolved)
             file_res.functions[func_name] = FunctionResult(
                 name=func_name,
-                signature=disc_meta.signature if disc_meta else None,
-                docstring=disc_meta.docstring if disc_meta else None,
-                line_start=disc_meta.line_start if disc_meta else None,
-                line_end=disc_meta.line_end if disc_meta else None,
-                source_code=disc_meta.source_code if disc_meta else None,
+                signature=disc_function.signature if disc_function else None,
+                docstring=disc_function.docstring if disc_function else None,
+                line_start=disc_function.line_start if disc_function else None,
+                line_end=disc_function.line_end if disc_function else None,
+                source_code=disc_function.source_code if disc_function else None,
                 status=func_status,
                 tests=test_results,
                 unresolved_reason=unresolved_reason,
@@ -252,7 +238,7 @@ def run_suite(
         file_res.status = _calculate_file_status(file_res.functions, file_res.parse_error)
         files_result[norm_file_key] = file_res
 
-    # 5. Include untested functions discovered in the codebase
+    # Keep discovery-only functions in the result, but never invent functions from the JSON.
     if include_untested and not filter_file and not filter_function and not filter_test_id:
         for (untested_file, untested_fn_name), fn_meta in resolution.untested_functions.items():
             if untested_file not in files_result:
@@ -261,7 +247,6 @@ def run_suite(
                     status=TestStatus.UNTESTED,
                     functions={},
                 )
-
             if untested_fn_name not in files_result[untested_file].functions:
                 summary.untested_functions += 1
                 files_result[untested_file].functions[untested_fn_name] = FunctionResult(
@@ -276,9 +261,7 @@ def run_suite(
                     unresolved_reason=None,
                 )
 
-    total_duration_ms = (time.perf_counter() - suite_start_time) * 1000.0
-    summary.duration_ms = total_duration_ms
-
+    summary.duration_ms = (time.perf_counter() - suite_start_time) * 1000.0
     return SuiteResult(
         schema_version=suite.schema_version,
         project_name=suite.project.name if suite.project and suite.project.name else root.name,
